@@ -44,19 +44,21 @@ led = Led(2)
 # brightness of ~155 (blue channel) without clipping in the dial/digit
 # window; 40 ms (the value before the lining) was visibly too dark.
 # Re-run exposureTest.py after changing LED/housing/lining.
-# TEST: fixed colour gains. Since 2026-09-29 the LED light has almost no red
-# component (raw sensor red ~0 on the white dial), so auto white balance
-# runs into its limits and flips between a deep-blue image (black needles)
-# and a slightly less blue one. Fixed gains of 1.0/1.0 keep the image
-# reproducible and show the red needles as dark red instead of black. Full
-# auto (empty controls) was tried on 2026-10-25 and gave the same deep-blue
-# image. Re-check once the light is fixed.
+# Fixed colour gains (red, blue), measured on 2026-11-30 in a grid of
+# 120/160/200 ms x red 1-5 x blue 0.4-0.7. The previous 1.0/1.0 looked as if
+# the LED had no red, but the raw sensor data does contain red (~270 vs. ~515
+# blue on the dial); the colour correction just pushed it to 0. In that cyan
+# image the LED reflection on a "1" was read as a "4" (144 instead of 114).
+# 2.0/0.5 read digits (min. confidence 0.68) and needles (0.89) correctly.
+# Red 1 lost needles, red 2/blue 0.4 dropped a digit below conf=0.6,
+# blue 0.7 misread the "1" again and red >= 4 made the needles unreliable.
+# Re-check after changing LED/housing/lining.
 CAMERA_CONTROLS = {
     "AeEnable": False,
     "ExposureTime": 160000,
     "AnalogueGain": 1.0,
     "AwbEnable": False,
-    "ColourGains": (1.0, 1.0),
+    "ColourGains": (2.0, 0.5),
 }
 
 # On the Pi Zero 2 W (416 MB RAM) it turned out that a hanging YOLO
