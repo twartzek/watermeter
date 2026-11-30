@@ -49,16 +49,19 @@ led = Led(2)
 # the LED had no red, but the raw sensor data does contain red (~270 vs. ~515
 # blue on the dial); the colour correction just pushed it to 0. In that cyan
 # image the LED reflection on a "1" was read as a "4" (144 instead of 114).
-# 2.0/0.5 read digits (min. confidence 0.68) and needles (0.89) correctly.
-# Red 1 lost needles, red 2/blue 0.4 dropped a digit below conf=0.6,
-# blue 0.7 misread the "1" again and red >= 4 made the needles unreliable.
+# 2.2/0.75 was chosen after the reflection had been removed mechanically (3
+# shots per setting, min. confidence digits/needles): 0.67/0.86, versus
+# 0.65/0.60 for 2.0/0.5 and 0.64/0.83 for the fully neutral 2.5/0.75. 2.8/0.85
+# detected an extra digit. While the reflection was still there, blue 0.7
+# misread the "1" again and 2.0/0.5 was the robust choice -- go back to it if
+# the reflection returns.
 # Re-check after changing LED/housing/lining.
 CAMERA_CONTROLS = {
     "AeEnable": False,
     "ExposureTime": 160000,
     "AnalogueGain": 1.0,
     "AwbEnable": False,
-    "ColourGains": (2.0, 0.5),
+    "ColourGains": (2.2, 0.75),
 }
 
 # On the Pi Zero 2 W (416 MB RAM) it turned out that a hanging YOLO
