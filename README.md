@@ -180,6 +180,8 @@ If retraining for a different meter design, keep the same split (needles/counter
 
 The camera and a custom LED light source (schematic/PCB in [`hardware/led/`](hardware/led/)) sit inside a 3D-printed bracket ([`mechanics/`](mechanics/)) that clips over the meter's glass face — no plumbing work, no meter replacement. Camera and LED are offset from each other at an angle chosen so the glass's specular reflection is thrown away from the camera instead of back into it, which is the single biggest source of misreads.
 
+> **Avoid reflections:** There must be no reflections on the meter glass, or recognition becomes unreliable. A reflection across a digit can cause it to be missed or misread: here, an LED reflection on a `1` was read as a `4` (144 instead of 114 m³). 3D prints that aren't matte also cause reflections that noticeably degrade recognition, so print the housing in matte filament or line the inside with a matte black material.
+
 ### What it costs
 
 The compute and imaging side is deliberately cheap — accuracy comes from the YOLO models and lighting, not the hardware:
@@ -221,6 +223,7 @@ A single flagged night doesn't trigger a warning — three consecutive nights do
 ## Known limitations
 
 - Reading accuracy depends on consistent lighting and a clean meter face — condensation, dirt, or an off-angle mount degrades YOLO's confidence.
+- Reflections on the meter glass lead to missed or misread digits, including those caused by non-matte 3D prints — see [Hardware](#hardware).
 - The bundled models were trained on one meter's dial design; a differently styled meter will likely need retraining.
 - No authentication on the API or dashboard — see the CORS callout above.
 - The Pi Zero 2 W is workable but slow for inference; a Pi 4/5 gives noticeably faster latency.
