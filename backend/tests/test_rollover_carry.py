@@ -59,6 +59,40 @@ class TestRolloverCarryDetector:
         assert outlier_detector.rolloverCarryDetector(118.9669) == 118.9669
 
 
+class TestEarlyCarryOverSeveralWheels:
+    @pytest.mark.parametrize("raw", [129.96, 110.96, 120.96])
+    def test_tens_and_units_wheel(self, outlier_detector, db_module, raw):
+        seed(db_module, 119.95)
+        assert outlier_detector.rolloverCarryDetector(raw) == pytest.approx(119.96)
+
+    @pytest.mark.parametrize("raw", [100.96, 109.96, 190.96, 200.96, 209.96, 290.96, 299.96])
+    def test_three_wheels(self, outlier_detector, db_module, raw):
+        seed(db_module, 199.95)
+        assert outlier_detector.rolloverCarryDetector(raw) == pytest.approx(199.96)
+
+    def test_new_digit_count(self, outlier_detector, db_module):
+        # 99 -> 100: the hundreds wheel shows 0 or 1.
+        seed(db_module, 99.95)
+        assert outlier_detector.rolloverCarryDetector(109.96) == pytest.approx(99.96)
+        assert outlier_detector.rolloverCarryDetector(90.96) == pytest.approx(99.96)
+
+    def test_reading_outside_the_carry_variants_is_kept(self, outlier_detector, db_module):
+        # 139 is not a mix of 119 and 120 -- some other misread, left to the
+        # other filters.
+        seed(db_module, 119.95)
+        assert outlier_detector.rolloverCarryDetector(139.96) == 139.96
+
+    def test_real_tens_carry_after_needle_wrapped_is_kept(self, outlier_detector, db_module):
+        # 2026-11-19: 109.9299 -> 110.0838, correct.
+        seed(db_module, 109.9299)
+        assert outlier_detector.rolloverCarryDetector(110.0838) == 110.0838
+
+    def test_carry_readings(self, outlier_detector):
+        assert outlier_detector._earlyCarryReadings(117) == {117, 118}
+        assert outlier_detector._earlyCarryReadings(119) == {110, 119, 120, 129}
+        assert outlier_detector._earlyCarryReadings(99) == {0, 9, 90, 99, 100, 109, 190, 199}
+
+
 class TestMaxFlowDetectorOnlyChecksIncreases:
     def test_decrease_is_passed_through(self, outlier_detector, db_module):
         # 2026-12-08 17:15: correct 118.0823 after the false 118.9822 --

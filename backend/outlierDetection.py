@@ -305,7 +305,7 @@ def missingNeedleOrDigitDetector(nNeedlesDetected: int, nDigitsDetected: int) ->
     return message
 
 
-# --- Early carry of the last digit wheel --------------------------------
+# --- Early carry of the digit wheels -------------------------------------
 #
 # The last integer wheel starts turning to the next digit while the 0.1
 # needle is still on 9 (that is how the meter's gearing works). YOLO then
@@ -314,20 +314,23 @@ def missingNeedleOrDigitDetector(nNeedlesDetected: int, nDigitsDetected: int) ->
 # (2026-12-08, also 2026-11-10 and 2026-11-17). That is a jump of +1 m³
 # that also set off the burst pipe warning.
 #
-# Rule: the integer part may only go up by 1 once the 0.1 needle has
-# wrapped from 9 to 0. If it is exactly one more than in the last valid
-# reading, while the fraction is still >= ROLLOVER_FRACTION_MIN (needle on
-# 9) and was already high and has not gone down, the reading is moved back
-# by 1 m³.
+# On 119 -> 120 the tens wheel turns at the same time, and each half-turned
+# wheel can be read as its old or its new digit: 110, 119, 120 or 129
+# (199 -> 200: 100 ... 290). Every reading whose digits are, position by
+# position, either the old or the new digit of that wheel is therefore
+# treated as the old integer part, as long as the fraction is still
+# >= ROLLOVER_FRACTION_MIN (needle on 9), was already high and has not gone
+# down.
 #
 # Deliberately narrow, because an earlier, broader carry correction
 # (resolveRolloverAmbiguity, removed) corrupted correct readings: checked
 # against all 3,545 readings from 2026-10-01 to 2026-12-09, this rule only
 # changes the 17 readings of the three incidents above and none of the 21
-# real increments of the integer part. With a fraction threshold of 0.5
-# instead of 0.9 it would have broken correct readings on 2026-10-09
-# (96.856, where the PREVIOUS reading 95.846 was the wrong one). If it ever
-# fires wrongly, the error lasts only until the needle wraps (< 0.1 m³).
+# real increments of the integer part (including 99 -> 100 and 109 -> 110).
+# With a fraction threshold of 0.5 instead of 0.9 it would have broken
+# correct readings on 2026-10-09 (96.856, where the PREVIOUS reading 95.846
+# was the wrong one). If it ever fires wrongly, the error lasts only until
+# the needle wraps (< 0.1 m³).
 ROLLOVER_FRACTION_MIN = 0.9
 ROLLOVER_PREVIOUS_FRACTION_MIN = 0.8
 ROLLOVER_FRACTION_TOLERANCE = 0.02  # m³, needle reading jitter
@@ -340,6 +343,21 @@ ROLLOVER_MAX_GAP_MINUTES = 360
 def _splitIntegerFraction(value: float) -> tuple[int, float]:
     integer = int(np.floor(value + 1e-9))
     return integer, value - integer
+
+
+def _earlyCarryReadings(lastInteger: int) -> set[int]:
+    """
+    All integer parts that can be read while the wheels turn from
+    lastInteger to lastInteger + 1, each wheel showing its old or new digit.
+    """
+    old = str(lastInteger)
+    new = str(lastInteger + 1)
+    width = len(new)
+    old = old.zfill(width)
+    readings = {0}
+    for oldDigit, newDigit in zip(old, new):
+        readings = {r * 10 + int(d) for r in readings for d in {oldDigit, newDigit}}
+    return readings
 
 
 def rolloverCarryDetector(consumption: float) -> float:
@@ -356,14 +374,15 @@ def rolloverCarryDetector(consumption: float) -> float:
     integer, fraction = _splitIntegerFraction(consumption)
     lastInteger, lastFraction = _splitIntegerFraction(last.filtered)
     if (
-        integer == lastInteger + 1
+        integer != lastInteger
+        and integer in _earlyCarryReadings(lastInteger)
         and fraction >= ROLLOVER_FRACTION_MIN
         and lastFraction >= ROLLOVER_PREVIOUS_FRACTION_MIN
         and fraction >= lastFraction - ROLLOVER_FRACTION_TOLERANCE
     ):
-        corrected = round(consumption - 1, 5)
+        corrected = round(lastInteger + fraction, 5)
         logger.logger.info(
-            f"Early carry of the last digit wheel: {consumption} -> {corrected} "
+            f"Early carry of the digit wheels: {consumption} -> {corrected} "
             f"(last valid reading {last.filtered}, 0.1 needle not wrapped yet)"
         )
         return corrected
