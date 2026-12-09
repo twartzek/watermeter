@@ -210,14 +210,24 @@ def root():
 def _buildFilterSteps(reading) -> list[FilterStep]:
     """
     Builds the step-by-step chain of the outlier filter pipeline (see
-    readTotalConsumption.py: missingDigitDetector -> maxFlowDetector ->
-    negativeDeltaDetector), including whether each step actually changed
+    readTotalConsumption.py: rolloverCarryDetector -> missingDigitDetector ->
+    maxFlowDetector -> negativeDeltaDetector), including whether each step actually changed
     the value.
     """
     steps = []
 
-    pipeline_steps_raw = [
-        ("missingDigitDetector", reading.totalconsumption, reading.afterMissingDigit),
+    # rolloverCarryDetector runs first since 2026-12-09; older readings have
+    # no afterRolloverCorrection (or one from the removed older correction),
+    # so the step is only shown when it was recorded together with its input.
+    pipeline_steps_raw = []
+    missingDigitInput = reading.totalconsumption
+    if reading.afterRolloverCorrection is not None and reading.beforeRolloverCorrection == reading.totalconsumption:
+        pipeline_steps_raw.append(
+            ("rolloverCarryDetector", reading.totalconsumption, reading.afterRolloverCorrection)
+        )
+        missingDigitInput = reading.afterRolloverCorrection
+    pipeline_steps_raw += [
+        ("missingDigitDetector", missingDigitInput, reading.afterMissingDigit),
         ("maxFlowDetector", reading.afterMissingDigit, reading.afterMaxFlow),
         ("negativeDeltaDetector", reading.afterMaxFlow, reading.afterNegativeDelta),
     ]

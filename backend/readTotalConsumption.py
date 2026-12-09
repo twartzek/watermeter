@@ -22,6 +22,7 @@ from outlierDetection import (
     negativeDeltaDetector,
     meterReplacementDetector,
     missingNeedleOrDigitDetector,
+    rolloverCarryDetector,
 )
 
 config = dotenv_values("watermeter/.env")
@@ -628,12 +629,16 @@ if __name__ == "__main__":
         # (see outlierDetection.py) and notifies the user on suspicion.
         # Does not affect outlierfiltered -- so it runs before the other
         # filters, which would otherwise pass the raw value on unchanged.
-        meterReplacementDetector(totalconsumption)
+        # Undo an early carry of the last digit wheel (half-turned wheel
+        # read as the next digit while the 0.1 needle is still on 9) before
+        # anything else looks at the value -- see rolloverCarryDetector.
+        afterRolloverCorrection = rolloverCarryDetector(totalconsumption)
+        meterReplacementDetector(afterRolloverCorrection)
         # The intermediate value after each individual filter step is
         # stored too (see db.Reading.afterMissingDigit/afterMaxFlow/
         # afterNegativeDelta) -- otherwise totalconsumption+filtered alone
-        # can't tell which of the three filters changed a given value.
-        afterMissingDigit = missingDigitDetector(totalconsumption)
+        # can't tell which of the filters changed a given value.
+        afterMissingDigit = missingDigitDetector(afterRolloverCorrection)
         afterMaxFlow = maxFlowDetector(afterMissingDigit)
         afterNegativeDelta = negativeDeltaDetector(afterMaxFlow)
         outlierfiltered = afterNegativeDelta
@@ -644,6 +649,8 @@ if __name__ == "__main__":
             afterNegativeDelta=afterNegativeDelta,
             beforeMissingNeedleCheck=beforeMissingNeedleCheck,
             afterMissingNeedleCheck=totalconsumption,
+            beforeRolloverCorrection=totalconsumption,
+            afterRolloverCorrection=afterRolloverCorrection,
         )
 
     # Immediate check for a sustained high flow (possible pipe burst), see

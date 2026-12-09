@@ -305,6 +305,71 @@ def missingNeedleOrDigitDetector(nNeedlesDetected: int, nDigitsDetected: int) ->
     return message
 
 
+# --- Early carry of the last digit wheel --------------------------------
+#
+# The last integer wheel starts turning to the next digit while the 0.1
+# needle is still on 9 (that is how the meter's gearing works). YOLO then
+# sometimes reads the half-turned wheel as the NEXT digit while the
+# needles are still read correctly, so e.g. 117.9669 comes out as 118.9669
+# (2026-12-08, also 2026-11-10 and 2026-11-17). That is a jump of +1 m³
+# that also set off the burst pipe warning.
+#
+# Rule: the integer part may only go up by 1 once the 0.1 needle has
+# wrapped from 9 to 0. If it is exactly one more than in the last valid
+# reading, while the fraction is still >= ROLLOVER_FRACTION_MIN (needle on
+# 9) and was already high and has not gone down, the reading is moved back
+# by 1 m³.
+#
+# Deliberately narrow, because an earlier, broader carry correction
+# (resolveRolloverAmbiguity, removed) corrupted correct readings: checked
+# against all 3,545 readings from 2026-10-01 to 2026-12-09, this rule only
+# changes the 17 readings of the three incidents above and none of the 21
+# real increments of the integer part. With a fraction threshold of 0.5
+# instead of 0.9 it would have broken correct readings on 2026-10-09
+# (96.856, where the PREVIOUS reading 95.846 was the wrong one). If it ever
+# fires wrongly, the error lasts only until the needle wraps (< 0.1 m³).
+ROLLOVER_FRACTION_MIN = 0.9
+ROLLOVER_PREVIOUS_FRACTION_MIN = 0.8
+ROLLOVER_FRACTION_TOLERANCE = 0.02  # m³, needle reading jitter
+# The wheel can stay half-turned for hours when no water flows (all
+# readings in between discarded), so the limit is generous; 2 h and 6 h give
+# the same 17 corrections on the history above.
+ROLLOVER_MAX_GAP_MINUTES = 360
+
+
+def _splitIntegerFraction(value: float) -> tuple[int, float]:
+    integer = int(np.floor(value + 1e-9))
+    return integer, value - integer
+
+
+def rolloverCarryDetector(consumption: float) -> float:
+    readings = _readingsSinceLastMeterReplacement(1)
+    if len(readings) == 0:
+        return consumption
+    last = readings[0]
+    if last.filtered is None:
+        return consumption
+    gapMinutes = (datetime.now() - last.time).total_seconds() / 60
+    if gapMinutes > ROLLOVER_MAX_GAP_MINUTES:
+        return consumption
+
+    integer, fraction = _splitIntegerFraction(consumption)
+    lastInteger, lastFraction = _splitIntegerFraction(last.filtered)
+    if (
+        integer == lastInteger + 1
+        and fraction >= ROLLOVER_FRACTION_MIN
+        and lastFraction >= ROLLOVER_PREVIOUS_FRACTION_MIN
+        and fraction >= lastFraction - ROLLOVER_FRACTION_TOLERANCE
+    ):
+        corrected = round(consumption - 1, 5)
+        logger.logger.info(
+            f"Early carry of the last digit wheel: {consumption} -> {corrected} "
+            f"(last valid reading {last.filtered}, 0.1 needle not wrapped yet)"
+        )
+        return corrected
+    return consumption
+
+
 def getMaxValues ():
     data = _readingsSinceLastMeterReplacement(40)
     if len(data) == 0:
@@ -332,7 +397,13 @@ def maxFlowDetector(consumption: float) -> float:
         # history/PR discussion).
         return consumption
     readings = sorted(readings, key=lambda x: x.time)
-    dy = abs(readings[-1].filtered - consumption)
+    # Signed, not abs(): this filter is about water flowing too fast, which
+    # can only push the meter UP. A decrease is left to
+    # negativeDeltaDetector(). With abs() a correct reading coming back
+    # down after a false high one (e.g. 118.97 -> 118.07 on 2026-12-08)
+    # was treated as a burst pipe and raised "flow rose from 118.967 to
+    # 118.068" warnings.
+    dy = consumption - readings[-1].filtered
     dt = (datetime.now() - readings[-1].time).total_seconds() / 60
 
     if dt == 0:

@@ -70,14 +70,13 @@ class Reading(Model):
     # CharField, since the reason text (several clauses when needles AND
     # digits are affected) can exceed CharField's default length of 255.
     discardReason = TextField(null=True)
-    # beforeRolloverCorrection/afterRolloverCorrection: the rollover
-    # ambiguity correction that filled these values
-    # (outlierDetection.resolveRolloverAmbiguity/resolveDigitNeedleCarry)
-    # repeatedly corrupted real, correct readings (e.g. 89.9774 -> 88.2482 on
-    # Sep 24, after an earlier incident 89.x -> 80.x) and was therefore
-    # removed entirely instead of being patched further. The columns stay
-    # nullable in the DB (old readings keep their historical values) but are
-    # no longer filled for new readings.
+    # beforeRolloverCorrection/afterRolloverCorrection: the value before and
+    # after outlierDetection.rolloverCarryDetector (early carry of the last
+    # digit wheel, added 2026-12-09). Rows from 2026-09-12 to 2026-09-24
+    # hold values of an older, broader carry correction
+    # (resolveRolloverAmbiguity/resolveDigitNeedleCarry) that was removed
+    # because it corrupted correct readings (e.g. 89.9774 -> 88.2482); rows
+    # in between are NULL.
     beforeRolloverCorrection = FloatField(null=True)
     afterRolloverCorrection = FloatField(null=True)
 
@@ -316,6 +315,7 @@ def store_reading(
     afterMissingDigit=None, afterMaxFlow=None, afterNegativeDelta=None,
     beforeMissingNeedleCheck=None, afterMissingNeedleCheck=None,
     discardReason=None,
+    beforeRolloverCorrection=None, afterRolloverCorrection=None,
 ):
     logger.logger.info("Started store_reading")
     imageName = os.path.basename(image_source_file_path)
@@ -333,6 +333,8 @@ def store_reading(
         beforeMissingNeedleCheck=beforeMissingNeedleCheck,
         afterMissingNeedleCheck=afterMissingNeedleCheck,
         discardReason=discardReason,
+        beforeRolloverCorrection=beforeRolloverCorrection,
+        afterRolloverCorrection=afterRolloverCorrection,
     )
     logger.logger.info("Stored image to database. ID: " + str(reading.id))
 
