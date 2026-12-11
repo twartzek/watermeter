@@ -23,6 +23,7 @@ from outlierDetection import (
     meterReplacementDetector,
     missingNeedleOrDigitDetector,
     rolloverCarryDetector,
+    fillHalfTurnedLastDigit,
 )
 
 config = dotenv_values("watermeter/.env")
@@ -517,6 +518,17 @@ def _gettotalconsumption(originalImagePath, imagePath, config, worker, debug=Fal
     # bounding boxes AND the discard reason for a discarded reading instead
     # of it vanishing without a trace.
     discardReason = missingNeedleOrDigitDetector(nNeedlesDetected, nDigitsDetected)
+    if discardReason is not None and nDigitsRed == 0:
+        # A half-turned last wheel during a carry is often not detected at
+        # all -- see fillHalfTurnedLastDigit.
+        filled = fillHalfTurnedLastDigit(
+            displayDigits, round(flowNeedles * needlesCorrectionFactor, 5), nNeedlesDetected
+        )
+        if filled is not None:
+            return (
+                filled, [resultNeedlesExt, resultExt], nNeedlesDetected, nDigitsDetected,
+                beforeMissingNeedleCheck, None,
+            )
     if discardReason is not None:
         return (
             None, None, nNeedlesDetected, nDigitsDetected, beforeMissingNeedleCheck,

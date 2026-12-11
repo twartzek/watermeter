@@ -334,10 +334,14 @@ def missingNeedleOrDigitDetector(nNeedlesDetected: int, nDigitsDetected: int) ->
 ROLLOVER_FRACTION_MIN = 0.9
 ROLLOVER_PREVIOUS_FRACTION_MIN = 0.8
 ROLLOVER_FRACTION_TOLERANCE = 0.02  # m³, needle reading jitter
-# The wheel can stay half-turned for hours when no water flows (all
-# readings in between discarded), so the limit is generous; 2 h and 6 h give
-# the same 17 corrections on the history above.
+# Beyond this gap since the last valid reading the correction only applies
+# if the meter stood still (fraction changed by at most
+# ROLLOVER_STILL_TOLERANCE). The wheels can stay half-turned for many hours
+# when no water flows at night (2026-12-10/11: 7 h, all readings in
+# between discarded), and that applies to the tens wheel just the same:
+# it turns together with the units wheel, during the same last 0.1 m³.
 ROLLOVER_MAX_GAP_MINUTES = 360
+ROLLOVER_STILL_TOLERANCE = 0.02  # m³
 
 
 def _splitIntegerFraction(value: float) -> tuple[int, float]:
@@ -360,33 +364,78 @@ def _earlyCarryReadings(lastInteger: int) -> set[int]:
     return readings
 
 
-def rolloverCarryDetector(consumption: float) -> float:
+def _carryReference(fraction: float):
+    """
+    The last valid reading, if a reading with this fraction can be in the
+    middle of a carry relative to it (0.1 needle on 9, not wrapped since,
+    and recent enough or the meter stood still). Returns
+    (lastValue, lastInteger) or None.
+    """
     readings = _readingsSinceLastMeterReplacement(1)
     if len(readings) == 0:
-        return consumption
+        return None
     last = readings[0]
     if last.filtered is None:
-        return consumption
-    gapMinutes = (datetime.now() - last.time).total_seconds() / 60
-    if gapMinutes > ROLLOVER_MAX_GAP_MINUTES:
-        return consumption
-
-    integer, fraction = _splitIntegerFraction(consumption)
+        return None
     lastInteger, lastFraction = _splitIntegerFraction(last.filtered)
     if (
-        integer != lastInteger
-        and integer in _earlyCarryReadings(lastInteger)
-        and fraction >= ROLLOVER_FRACTION_MIN
-        and lastFraction >= ROLLOVER_PREVIOUS_FRACTION_MIN
-        and fraction >= lastFraction - ROLLOVER_FRACTION_TOLERANCE
+        fraction < ROLLOVER_FRACTION_MIN
+        or lastFraction < ROLLOVER_PREVIOUS_FRACTION_MIN
+        or fraction < lastFraction - ROLLOVER_FRACTION_TOLERANCE
     ):
+        return None
+    gapMinutes = (datetime.now() - last.time).total_seconds() / 60
+    if gapMinutes > ROLLOVER_MAX_GAP_MINUTES and fraction - lastFraction > ROLLOVER_STILL_TOLERANCE:
+        return None
+    return last.filtered, lastInteger
+
+
+def rolloverCarryDetector(consumption: float) -> float:
+    integer, fraction = _splitIntegerFraction(consumption)
+    reference = _carryReference(fraction)
+    if reference is None:
+        return consumption
+    lastValue, lastInteger = reference
+    if integer != lastInteger and integer in _earlyCarryReadings(lastInteger):
         corrected = round(lastInteger + fraction, 5)
         logger.logger.info(
             f"Early carry of the digit wheels: {consumption} -> {corrected} "
-            f"(last valid reading {last.filtered}, 0.1 needle not wrapped yet)"
+            f"(last valid reading {lastValue}, 0.1 needle not wrapped yet)"
         )
         return corrected
     return consumption
+
+
+def fillHalfTurnedLastDigit(digits: list[int], fraction: float, nNeedlesDetected: int) -> float | None:
+    """
+    A half-turned last wheel is sometimes not detected at all (2026-12-10/11:
+    "0 0 1 1" instead of "0 0 1 1 8" for 7 hours, every reading discarded by
+    missingNeedleOrDigitDetector). If exactly the last digit is missing, the
+    others match the last valid reading (or a carry mix of it), all needles
+    were found and the 0.1 needle is on 9 (see _carryReference), the reading
+    is the last valid integer part plus the needles. Returns that value, or
+    None to keep discarding.
+    """
+    expectedDigits = _learnExpectedBoxCount("nDigitsDetected")
+    expectedNeedles = _learnExpectedBoxCount("nNeedlesDetected")
+    if expectedDigits is None or len(digits) != expectedDigits - 1:
+        return None
+    if expectedNeedles is not None and nNeedlesDetected < expectedNeedles:
+        return None
+    reference = _carryReference(fraction)
+    if reference is None:
+        return None
+    lastValue, lastInteger = reference
+    detected = "".join(str(d) for d in digits)
+    candidates = {str(v).zfill(expectedDigits) for v in _earlyCarryReadings(lastInteger)}
+    if not any(c[:-1] == detected for c in candidates):
+        return None
+    value = round(lastInteger + fraction, 5)
+    logger.logger.info(
+        f"Last digit wheel half-turned and not detected ({detected}_), "
+        f"using {value} instead of discarding (last valid reading {lastValue})"
+    )
+    return value
 
 
 def getMaxValues ():

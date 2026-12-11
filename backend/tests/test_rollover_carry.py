@@ -112,3 +112,62 @@ class TestMaxFlowDetectorOnlyChecksIncreases:
     def test_large_increase_is_still_clamped(self, outlier_detector, db_module):
         seed(db_module, 117.9446)
         assert outlier_detector.maxFlowDetector(118.9669) == pytest.approx(117.9446)
+
+
+def seed_history(db, value, minutes_ago=15, n=12):
+    # enough readings for _learnExpectedBoxCount: 4 needles, 5 digits
+    for i in range(n):
+        db.Reading.create(
+            time=datetime.now() - timedelta(minutes=minutes_ago + 15 * (n - 1 - i)),
+            totalconsumption=value,
+            filtered=value,
+            imageName="dummy.jpg",
+            nNeedlesDetected=4,
+            nDigitsDetected=5,
+        )
+
+
+class TestStillMeterAfterLongGap:
+    def test_carry_is_undone_after_a_quiet_night(self, outlier_detector, db_module):
+        seed(db_module, 118.9569, minutes_ago=7 * 60)
+        assert outlier_detector.rolloverCarryDetector(119.9569) == pytest.approx(118.9569)
+
+    def test_long_gap_with_consumption_is_kept(self, outlier_detector, db_module):
+        seed(db_module, 118.90, minutes_ago=7 * 60)
+        assert outlier_detector.rolloverCarryDetector(119.95) == 119.95
+
+
+class TestFillHalfTurnedLastDigit:
+    def test_missing_last_digit_during_carry_is_filled(self, outlier_detector, db_module):
+        # 2026-12-10/11: "0 0 1 1" + needles 9569, last valid 118.9446.
+        seed_history(db_module, 118.9446)
+        assert outlier_detector.fillHalfTurnedLastDigit([0, 0, 1, 1], 0.9569, 4) == pytest.approx(118.9569)
+
+    def test_quiet_night_longer_than_the_gap_limit(self, outlier_detector, db_module):
+        seed_history(db_module, 118.9569, minutes_ago=7 * 60)
+        assert outlier_detector.fillHalfTurnedLastDigit([0, 0, 1, 1], 0.9569, 4) == pytest.approx(118.9569)
+
+    def test_tens_carry_with_missing_units_digit(self, outlier_detector, db_module):
+        # 119 -> 120: tens already read as 2, units wheel not detected.
+        seed_history(db_module, 119.95)
+        assert outlier_detector.fillHalfTurnedLastDigit([0, 0, 1, 2], 0.96, 4) == pytest.approx(119.96)
+
+    def test_needle_not_on_nine_keeps_discarding(self, outlier_detector, db_module):
+        seed_history(db_module, 118.5)
+        assert outlier_detector.fillHalfTurnedLastDigit([0, 0, 1, 1], 0.52, 4) is None
+
+    def test_other_digit_missing_keeps_discarding(self, outlier_detector, db_module):
+        # "0 0 1 8": a 1 is missing, not the last digit.
+        seed_history(db_module, 118.9446)
+        assert outlier_detector.fillHalfTurnedLastDigit([0, 0, 1, 8], 0.9569, 4) is None
+
+    def test_missing_needle_keeps_discarding(self, outlier_detector, db_module):
+        seed_history(db_module, 118.9446)
+        assert outlier_detector.fillHalfTurnedLastDigit([0, 0, 1, 1], 0.9569, 3) is None
+
+    def test_two_digits_missing_keeps_discarding(self, outlier_detector, db_module):
+        seed_history(db_module, 118.9446)
+        assert outlier_detector.fillHalfTurnedLastDigit([0, 1, 1], 0.9569, 4) is None
+
+    def test_without_history_keeps_discarding(self, outlier_detector, db_module):
+        assert outlier_detector.fillHalfTurnedLastDigit([0, 0, 1, 1], 0.9569, 4) is None
