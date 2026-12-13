@@ -1,5 +1,5 @@
 import Breadcrumb from "../components/Breadcrumbs/Breadcrumb";
-import { MdOutlineEmail } from "react-icons/md";
+import { MdOutlineEmail, MdLockOutline } from "react-icons/md";
 import { BsPerson } from "react-icons/bs";
 import { useTranslation } from "react-i18next";
 import { BsServer } from "react-icons/bs";
@@ -10,6 +10,26 @@ import { useState, useRef } from "react";
 import { enqueueSnackbar } from "notistack";
 
 const fetcher = (...args) => fetch(...args).then((res) => res.json());
+
+// Explains the empty password field: stored passwords are never sent to the
+// browser, so the field stays empty even when a password is saved.
+const PasswordHint = ({ isSet, error, t }) => {
+  if (error) {
+    return <span className="mt-1 block text-sm text-danger">{t("thisfieldrequired")}</span>;
+  }
+  return (
+    <p className="mt-1 flex items-start gap-1 text-sm text-body dark:text-bodydark">
+      {isSet ? (
+        <>
+          <MdLockOutline className="mt-0.5 shrink-0 text-meta-3" />
+          <span>{t("passwordstoredhint")}</span>
+        </>
+      ) : (
+        <span>{t("passwordnotsethint")}</span>
+      )}
+    </p>
+  );
+};
 
 const Settings = () => {
   const { t, i18n } = useTranslation();
@@ -28,7 +48,7 @@ const Settings = () => {
   } = useForm();
 
   const url = "http://" + hostname + ":8000/api/v1/settings";
-  const { data, error, isLoading } = useSWR(url, fetcher, {});
+  const { data, error, isLoading, mutate } = useSWR(url, fetcher, {});
 
   if (isLoading) return "Loading...";
   if (error)
@@ -38,30 +58,50 @@ const Settings = () => {
       </div>
     );
 
+  // The API never returns stored passwords, only whether one is set. An
+  // empty password field therefore means "keep the stored password".
+  const mqttPasswordSet = !!data.mqtt.passwordSet;
+  const smtpPasswordSet = !!data.smtp.passwordSet;
+
   const onSubmit = async (formData) => {
     try {
-      data.mqtt.broker = formData.broker;
-      data.mqtt.port = formData.port;
-      data.mqtt.username = formData.username;
-      data.mqtt.password = formData.password;
-      data.smtp.sender = formData.smtpsender;
-      data.smtp.recipient = formData.smtprecipient;
-      data.smtp.server = formData.smtpserver;
-      data.smtp.port = formData.smtpport;
-      data.smtp.password = formData.smtppassword;
-      data.developerMode = developerMode;
+      const payload = {
+        mqtt: {
+          broker: formData.broker,
+          port: formData.port,
+          username: formData.username,
+          password: formData.password || "",
+        },
+        smtp: {
+          server: formData.smtpserver,
+          port: formData.smtpport,
+          sender: formData.smtpsender,
+          recipient: formData.smtprecipient,
+          password: formData.smtppassword || "",
+        },
+        developerMode: developerMode,
+      };
+      const passwordChanged = !!(payload.mqtt.password || payload.smtp.password);
       const response = await fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(data),
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) {
         enqueueSnackbar(t("errorpost"), { variant: "error" });
       } else {
-        enqueueSnackbar(t("successpost"), { variant: "success" });
+        // Clear the password fields again: the new password is stored now,
+        // and the field hint switches to "password stored".
+        setValue("password", "");
+        setValue("smtppassword", "");
+        mutate(await response.json(), { revalidate: false });
+        enqueueSnackbar(
+          passwordChanged ? t("successpostpassword") : t("successpost"),
+          { variant: "success" }
+        );
       }
     } catch (error) {
       enqueueSnackbar(t("errorpost") + " " + error, { variant: "error" });
@@ -72,12 +112,12 @@ const Settings = () => {
     setValue("broker", data.mqtt.broker);
     setValue("port", data.mqtt.port);
     setValue("username", data.mqtt.username);
-    setValue("password", data.mqtt.password);
+    setValue("password", "");
     setValue("smtpsender", data.smtp.sender);
     setValue("smtprecipient", data.smtp.recipient);
     setValue("smtpserver", data.smtp.server);
     setValue("smtpport", data.smtp.port);
-    setValue("smtppassword", data.smtp.password);
+    setValue("smtppassword", "");
     setDeveloperMode(!!data.developerMode);
   };
 
@@ -140,6 +180,12 @@ const Settings = () => {
   };
 
   const handleCheckEmail = async () => {
+    // The test mail is sent with the *saved* settings, so a freshly typed
+    // but unsaved password would not be tested.
+    if (watch("smtppassword")) {
+      enqueueSnackbar(t("savebeforecheck"), { variant: "warning" });
+      return;
+    }
     setEmailcheck(true);
     try {
       const response = await fetch(
@@ -167,12 +213,10 @@ const Settings = () => {
   setValue("broker", data.mqtt.broker);
   setValue("port", data.mqtt.port);
   setValue("username", data.mqtt.username);
-  setValue("password", data.mqtt.password);
   setValue("smtpsender", data.smtp.sender);
   setValue("smtprecipient", data.smtp.recipient);
   setValue("smtpserver", data.smtp.server);
   setValue("smtpport", data.smtp.port);
-  setValue("smtppassword", data.smtp.password);
 
   // Only take this over from the server data once, so a later re-render
   // (e.g. after saving) doesn't overwrite the user's unsaved toggle.
@@ -288,8 +332,16 @@ const Settings = () => {
                         type="password"
                         name="password"
                         id="password"
-                        placeholder={t("password")}
-                        {...register("password", { required: true })}
+                        autoComplete="new-password"
+                        placeholder={
+                          mqttPasswordSet ? "••••••••" : t("password")
+                        }
+                        {...register("password", { required: !mqttPasswordSet })}
+                      />
+                      <PasswordHint
+                        isSet={mqttPasswordSet}
+                        error={errors.password}
+                        t={t}
                       />
                     </div>
                   </div>
@@ -392,8 +444,16 @@ const Settings = () => {
                         type="password"
                         name="smtppassword"
                         id="smtppassword"
-                        placeholder={t("password")}
-                        {...register("smtppassword", { required: true })}
+                        autoComplete="new-password"
+                        placeholder={
+                          smtpPasswordSet ? "••••••••" : t("password")
+                        }
+                        {...register("smtppassword", { required: !smtpPasswordSet })}
+                      />
+                      <PasswordHint
+                        isSet={smtpPasswordSet}
+                        error={errors.smtppassword}
+                        t={t}
                       />
                     </div>
                   </div>

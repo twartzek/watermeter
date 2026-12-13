@@ -105,6 +105,8 @@ Install-specific config lives in two places, both deliberately excluded from ver
 | `watermeter/.env` | Filesystem paths — DB file, image folder, log folder, model weight paths | `setupscript.sh` on install |
 | `data/settings.json` | MQTT broker credentials, SMTP credentials | Dashboard's Settings page, or manually on first run |
 
+> **Passwords:** The MQTT and SMTP passwords are stored in plain text in `data/settings.json`, because the backend needs them in plain text to log in. The file is therefore kept owner-only (`chmod 600`, applied automatically). The REST API treats passwords as write-only: `GET /api/v1/settings` only reports `passwordSet: true/false`, and an empty password on save keeps the stored one. Use a dedicated mailbox or an app-specific password for the SMTP sender, so a leaked password can't be used to access your main mailbox.
+>
 > **Network exposure:** The REST API has permissive CORS and no authentication — built for a trusted home LAN. Don't port-forward `:8000`/`:80` without a reverse proxy and auth in front.
 
 ## How it works

@@ -1,6 +1,7 @@
 from typing import Union
 from pydantic import BaseModel
 from datetime import datetime
+import json
 import os
 import uvicorn
 
@@ -9,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import platform
 from dotenv import dotenv_values
-from settingshandler import readSettings, writeSettings
+from settingshandler import readSettings, writeSettings, mergePasswords, maskPasswords
 from emailhandler import sendEmail
 
 config = dotenv_values("watermeter/.env")  
@@ -172,22 +173,45 @@ class ConsumptionBetween(BaseModel):
     last: float | None
     consumption: float | None
 
+# Incoming settings (POST). An empty password means "keep the stored one":
+# the settings page never receives the stored passwords, see SettingsOut.
 class Mqtt(BaseModel):
     broker: str
     port: int
     username: str
-    password: str
+    password: str = ""
 
 class Smtp(BaseModel):
     server: str
     port: int
     sender: str
     recipient: str
-    password: str
+    password: str = ""
 
 class Settings(BaseModel):
     mqtt: Mqtt
     smtp: Smtp
+    developerMode: bool = False
+
+# Outgoing settings (GET/POST response): passwords are write-only, the API
+# only tells whether one is stored. The REST API has no login, so anyone on
+# the network could otherwise read them.
+class MqttOut(BaseModel):
+    broker: str
+    port: int
+    username: str
+    passwordSet: bool
+
+class SmtpOut(BaseModel):
+    server: str
+    port: int
+    sender: str
+    recipient: str
+    passwordSet: bool
+
+class SettingsOut(BaseModel):
+    mqtt: MqttOut
+    smtp: SmtpOut
     developerMode: bool = False
 
 class Notification(BaseModel):
@@ -466,15 +490,14 @@ def consumptionBetween(start: str, end: str) -> ConsumptionBetween:
 
 
 @app.get("/api/v1/settings")
-def getSettings() -> Settings:
-    settings = readSettings()
-    return settings  
+def getSettings() -> SettingsOut:
+    return SettingsOut(**maskPasswords(readSettings()))
 
 @app.post("/api/v1/settings")
-def storeSettings(settings: Settings):
-    writeSettings(settings.model_dump_json())
-
-    return settings  
+def storeSettings(settings: Settings) -> SettingsOut:
+    merged = mergePasswords(settings.model_dump(), readSettings())
+    writeSettings(json.dumps(merged))
+    return SettingsOut(**maskPasswords(merged))
 
 
 @app.delete("/api/v1/readings/{id}")
